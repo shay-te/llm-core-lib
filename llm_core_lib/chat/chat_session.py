@@ -73,6 +73,8 @@ _PERSISTENCE_ONLY_META_KEYS = (META_KEY_REFS, META_KEY_LLM_PAYLOAD)
 _REPLAY_ROLE_USER = 'user'
 _REPLAY_ROLE_ASSISTANT = 'assistant'
 _REPLAY_ROLE_TOOL = 'tool'
+# Joins two replayed entries of one role: providers (Bedrock) refuse two turns of one role in a row.
+_REPLAY_MERGE_SEPARATOR = '\n\n'
 
 
 class ChatSessionNotFound(LookupError):
@@ -175,11 +177,12 @@ class ChatSession(object):
         self._history_store.append_message(
             conversation_id,
             sender=SENDER_USER,
-            content=handler.summarize_for_storage(user_prompt_msg),
             meta_data=user_prompt_msg,
         )
 
-        bounded = truncate_to_token_budget(input_messages, self._max_chat_tokens)
+        bounded = self._start_at_user_message(
+            truncate_to_token_budget(input_messages, self._max_chat_tokens),
+        )
         # Scrub prior-turn PII (read-path only; storage stays raw so
         # admins see what they typed). The current prompt is the last
         # item and stays raw — admins legitimately look users up by PII.
@@ -226,7 +229,6 @@ class ChatSession(object):
             self._history_store.append_message(
                 conversation_id,
                 sender=handler.sender_for(message),
-                content=handler.summarize_for_storage(message),
                 meta_data=meta_data,
             )
 
@@ -298,7 +300,12 @@ class ChatSession(object):
                 messages: List[Dict[str, Any]] = []
                 for entry in replayed:
                     projected = self._replay_message_to_input_shape(entry)
-                    if projected is not None:
+                    if projected is None:
+                        continue
+                    if messages and messages[-1]['role'] == projected['role']:
+                        merged_content = messages[-1]['content'] + _REPLAY_MERGE_SEPARATOR + projected['content']
+                        messages[-1] = {'role': projected['role'], 'content': merged_content}
+                    else:
                         messages.append(projected)
                 return messages
 
@@ -311,6 +318,16 @@ class ChatSession(object):
             )
             for message in history
         ]
+
+    @staticmethod
+    def _start_at_user_message(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        # The count and token caps cut from the front; providers (Bedrock) refuse a
+        # conversation not starting with a user message. The last item is the prompt.
+        first_user_index = next(
+            index for index, message in enumerate(messages)
+            if isinstance(message, dict) and message.get('role') == _REPLAY_ROLE_USER
+        )
+        return messages[first_user_index:]
 
     @staticmethod
     def _replay_message_to_input_shape(

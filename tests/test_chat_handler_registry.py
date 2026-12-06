@@ -26,9 +26,6 @@ class _Stub(ChatHandler):
     def diff_new_messages(self, input_messages_before, final_messages):
         return list(final_messages[len(input_messages_before):])
 
-    def summarize_for_storage(self, message):
-        return str(message)
-
     def extract_response_text(self, response):
         return ''
 

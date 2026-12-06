@@ -4,9 +4,9 @@ Duck-typed interface so ``llm-core-lib`` doesn't depend on any
 specific storage backend; the host wires the implementation.
 
 Stored messages are dicts shaped:
-    {id, sender_user_id, content, meta_data}
+    {id, sender_user_id, meta_data}
 where ``meta_data`` is the provider-shaped original message
-(round-tripped verbatim).
+(round-tripped verbatim) — the only copy of the message.
 """
 from __future__ import annotations
 
@@ -47,7 +47,6 @@ class ChatHistoryStore(object):
         self,
         conversation_id: int,
         sender: str,
-        content: str,
         meta_data: Dict[str, Any],
     ) -> int:
         raise NotImplementedError
