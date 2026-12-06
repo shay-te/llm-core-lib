@@ -13,6 +13,7 @@ from core_lib.connection.connection import Connection
 
 from llm_core_lib.connections.openai_connection import format_tool_result_for_llm
 from llm_core_lib.errors import LlmConfigError, LlmError, LlmProviderError
+from llm_core_lib.tool_call import ToolCall
 from llm_core_lib.types import LlmCompletion
 
 
@@ -190,20 +191,14 @@ class BedrockConnection(Connection):
                 return response, input_messages
             tool_results = []
             for block in output_message.get('content', []):
-                tool_use = block.get('toolUse')
-                if not tool_use:
+                tool_call = ToolCall.from_bedrock_block(block)
+                if tool_call is None:
                     continue
-                effective_logger.debug('tool call: %r', tool_use.get('name'))
-                result = invoke_tool(
-                    tool_use.get('name'),
-                    tool_use.get('input') or {},
+                effective_logger.debug('tool call: %r', tool_call.name)
+                result = invoke_tool(tool_call.name, tool_call.input)
+                tool_results.append(
+                    tool_call.to_bedrock_result_block(format_tool_result_for_llm(result))
                 )
-                tool_results.append({
-                    'toolResult': {
-                        'toolUseId': tool_use.get('toolUseId'),
-                        'content': [{'text': format_tool_result_for_llm(result)}],
-                    }
-                })
             input_messages.append({'role': 'user', 'content': tool_results})
         effective_logger.warning(
             'Bedrock tool-call loop hit max_tool_call_rounds (%d); returning early',
