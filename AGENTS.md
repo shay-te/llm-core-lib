@@ -5,6 +5,14 @@
 > conventions (workspace-wide, all Python repos)"; every sibling
 > repo's AGENTS.md points back here.
 
+## Use only existing tools — write no new code they cover (operator, strict)
+
+Before writing any function, helper, wrapper, constant, data-access method or service, search for one that already does the job: this repo, core-lib (`core_lib/helpers/`, its decorators) and every `*-core-lib` it imports, with their Helper maps. Use it even when it is a near fit: adapt the call site, never a variant. New code only for what nothing in the workspace does, the smallest change, and the summary names what was searched. Never a copy, a thin wrapper or a second version of an existing tool.
+
+## No overbuilding (operator, strict)
+
+Build only what the task asks: no rule tables, enums, status markers, retries, background workers, config or parameters for cases the task does not name, and no flexibility "for later". The smallest code that does the job; when in doubt, leave it out.
+
 ## Config reads — always fetch → validate → use, in that order
 
 Any method that reads from `DictConfig` (every `*ConnectionFactory.__init__`
@@ -216,3 +224,31 @@ For new tests in this repo:
 - Pre-existing tests are **not** required to be rewritten — apply
   the rule forward, with new tests and any time you're materially
   rewriting an old one.
+
+## Helper map — check it before writing a helper or a constant
+
+One line per public module function and per constant other code imports, under `llm_core_lib/`. Add, rename or remove
+a line in the same change as the code.
+
+- `safety/payload_gate.py`
+  - `to_llm_payload(result, audit_logger, context)`: the one gate. `RefLLMView` projection, then a partial PII mask.
+  - `run_tool(fn, ...)`: calls a tool through the gate; any failure becomes the sanitized error envelope.
+  - `sanitized_error_payload(ref)`, `scrub_user_error_payload(detail, ...)`, `new_error_ref()`: tool error envelopes.
+  - `scrub_history_for_llm(input_messages)`: scrubs every message but the last (the current prompt).
+  - `scrub_messages_for_persistence(messages)`: a scrubbed copy of a history for storage.
+  - `audit_text(text, ...)`, `audit_credentials(text, ...)`: scan and log only, never rewrite.
+- `safety/llm_view.py`: the `LLMView` and `RefLLMView` marker bases.
+- `chat/history_budget.py`: `estimate_tokens(message)`; `truncate_to_token_budget(messages, max_tokens)` drops the
+  oldest and always keeps the last.
+- `chat/chat_history_store.py`: `SENDER_USER`, `SENDER_ASSISTANT`, `SENDER_TOOL`, the sender roles. A host compares
+  roles with these.
+- `chat/chat_session.py`: `META_KEY_REFS`, `META_KEY_LLM_PAYLOAD`, the tool metadata in a stored message's
+  `meta_data`. `ChatSession` writes the whole turn's metadata on **every** message it saves after the prompt, so a host
+  that displays it shows it once per turn. Also `DEFAULT_MAX_CHAT_HISTORY` and `DEFAULT_MAX_CHAT_TOKENS`.
+- `chat/chat_handler.py`: `MAX_CONTENT_SUMMARY_LEN`, `ChatHandler.truncate_summary(text)`.
+- `chat/openai_chat_handler.py`, `chat/bedrock_chat_handler.py`: `KIND_OPENAI`, `KIND_BEDROCK`.
+- `connections/openai_connection.py`: `format_tool_result_for_llm(result)`, JSON inside `<TOOL_DATA>` markers, for
+  both the OpenAI and Bedrock tool loops.
+- `factory.py`: `create_connection_factory(config)`, the backend's factory for an `LlmConnectionConfig`.
+- `types.py`: `LLM_PROVIDER_IDS`, `LlmCompletion`, `LlmConnectionConfig`.
+- `errors.py`: the typed `Llm*Error` classes.
