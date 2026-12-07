@@ -133,6 +133,8 @@ class BedrockConnection(Connection):
         invoke_tool: Callable[[str, dict], Any],
         max_tool_call_rounds: int = DEFAULT_MAX_TOOL_CALL_ROUNDS,
         logger: Optional[logging.Logger] = None,
+        get_model_override: Optional[Callable[[], Optional[str]]] = None,
+        on_round_usage: Optional[Callable[[dict], None]] = None,
     ) -> Tuple[Any, list]:
         """Multi-round Bedrock Converse tool-call loop.
 
@@ -178,8 +180,11 @@ class BedrockConnection(Connection):
         tool_config = {'tools': _openai_tools_to_bedrock_tool_config(tools)}
         last_response: Any = None
         for _round in range(max_tool_call_rounds):
+            effective_model = (
+                get_model_override() if get_model_override is not None else None
+            ) or self._model_id
             response = self._client.converse(
-                modelId=self._model_id,
+                modelId=effective_model,
                 messages=input_messages,
                 system=[{'text': instructions}],
                 toolConfig=tool_config,
@@ -187,6 +192,13 @@ class BedrockConnection(Connection):
             last_response = response
             output_message = response['output']['message']
             input_messages.append(output_message)
+            if on_round_usage is not None:
+                usage = response.get('usage', {})
+                on_round_usage({
+                    'model': effective_model,
+                    'input_tokens': usage.get('inputTokens', 0),
+                    'output_tokens': usage.get('outputTokens', 0),
+                })
             if response.get('stopReason') != 'tool_use':
                 return response, input_messages
             tool_results = []

@@ -155,6 +155,8 @@ class OpenAiConnection(Connection):
         invoke_tool: Callable[[str, dict], Any],
         max_tool_call_rounds: int = DEFAULT_MAX_TOOL_CALL_ROUNDS,
         logger: Optional[logging.Logger] = None,
+        get_model_override: Optional[Callable[[], Optional[str]]] = None,
+        on_round_usage: Optional[Callable[[dict], None]] = None,
     ) -> Tuple[Any, list]:
         """Multi-round OpenAI Responses tool-call loop. Iterative;
         capped at ``max_tool_call_rounds``.
@@ -183,6 +185,13 @@ class OpenAiConnection(Connection):
                     getattr(error, 'message', error),
                 )
                 return response, input_messages
+            if on_round_usage is not None:
+                usage = getattr(response, 'usage', None)
+                on_round_usage({
+                    'model': getattr(response, 'model', self._model_id),
+                    'input_tokens': getattr(usage, 'input_tokens', 0) if usage else 0,
+                    'output_tokens': getattr(usage, 'output_tokens', 0) if usage else 0,
+                })
             next_input_messages = None
             pending_message_items = []
             for item in response.output:
