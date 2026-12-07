@@ -176,6 +176,7 @@ class OpenAiConnection(Connection):
                 tools=tools,
                 instructions=instructions,
                 tool_choice='auto',
+                max_output_tokens=self._max_tokens,
             )
             last_response = response
             error = getattr(response, 'error', None)
@@ -192,6 +193,11 @@ class OpenAiConnection(Connection):
                     'input_tokens': getattr(usage, 'input_tokens', 0) if usage else 0,
                     'output_tokens': getattr(usage, 'output_tokens', 0) if usage else 0,
                 })
+            if getattr(response, 'status', None) == 'incomplete':
+                effective_logger.warning(
+                    'OpenAI reply cut off (max_output_tokens); skipping tool calls',
+                )
+                return response, input_messages
             next_input_messages = None
             pending_message_items = []
             for item in response.output:

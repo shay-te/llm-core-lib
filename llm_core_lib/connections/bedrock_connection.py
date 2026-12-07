@@ -188,6 +188,7 @@ class BedrockConnection(Connection):
                 messages=input_messages,
                 system=[{'text': instructions}],
                 toolConfig=tool_config,
+                inferenceConfig={'maxTokens': self._max_tokens},
             )
             last_response = response
             output_message = response['output']['message']
