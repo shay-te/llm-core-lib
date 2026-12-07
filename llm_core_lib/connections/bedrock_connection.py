@@ -13,6 +13,7 @@ from core_lib.connection.connection import Connection
 
 from llm_core_lib.connections.openai_connection import format_tool_result_for_llm
 from llm_core_lib.errors import LlmConfigError, LlmError, LlmProviderError
+from llm_core_lib.tool_call import ToolCall
 from llm_core_lib.types import LlmCompletion
 
 
@@ -132,6 +133,8 @@ class BedrockConnection(Connection):
         invoke_tool: Callable[[str, dict], Any],
         max_tool_call_rounds: int = DEFAULT_MAX_TOOL_CALL_ROUNDS,
         logger: Optional[logging.Logger] = None,
+        get_model_override: Optional[Callable[[], Optional[str]]] = None,
+        on_round_usage: Optional[Callable[[dict], None]] = None,
     ) -> Tuple[Any, list]:
         """Multi-round Bedrock Converse tool-call loop.
 
@@ -177,33 +180,38 @@ class BedrockConnection(Connection):
         tool_config = {'tools': _openai_tools_to_bedrock_tool_config(tools)}
         last_response: Any = None
         for _round in range(max_tool_call_rounds):
+            effective_model = (
+                get_model_override() if get_model_override is not None else None
+            ) or self._model_id
             response = self._client.converse(
-                modelId=self._model_id,
+                modelId=effective_model,
                 messages=input_messages,
                 system=[{'text': instructions}],
                 toolConfig=tool_config,
+                inferenceConfig={'maxTokens': self._max_tokens},
             )
             last_response = response
             output_message = response['output']['message']
             input_messages.append(output_message)
+            if on_round_usage is not None:
+                usage = response.get('usage', {})
+                on_round_usage({
+                    'model': effective_model,
+                    'input_tokens': usage.get('inputTokens', 0),
+                    'output_tokens': usage.get('outputTokens', 0),
+                })
             if response.get('stopReason') != 'tool_use':
                 return response, input_messages
             tool_results = []
             for block in output_message.get('content', []):
-                tool_use = block.get('toolUse')
-                if not tool_use:
+                tool_call = ToolCall.from_bedrock_block(block)
+                if tool_call is None:
                     continue
-                effective_logger.debug('tool call: %r', tool_use.get('name'))
-                result = invoke_tool(
-                    tool_use.get('name'),
-                    tool_use.get('input') or {},
+                effective_logger.debug('tool call: %r', tool_call.name)
+                result = invoke_tool(tool_call.name, tool_call.input)
+                tool_results.append(
+                    tool_call.to_bedrock_result_block(format_tool_result_for_llm(result))
                 )
-                tool_results.append({
-                    'toolResult': {
-                        'toolUseId': tool_use.get('toolUseId'),
-                        'content': [{'text': format_tool_result_for_llm(result)}],
-                    }
-                })
             input_messages.append({'role': 'user', 'content': tool_results})
         effective_logger.warning(
             'Bedrock tool-call loop hit max_tool_call_rounds (%d); returning early',

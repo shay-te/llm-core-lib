@@ -184,3 +184,30 @@ def make_openai_error_response(message: str = 'rate limited', model: str = 'gpt-
         model=model,
         output=[],
     )
+
+
+def make_openai_incomplete_response(
+    *,
+    name: str = 'a_tool',
+    call_id: str = 'call_1',
+    model: str = 'gpt-4o-mini',
+):
+    """Build a Responses-API response with status='incomplete' and a function_call.
+
+    Simulates the provider hitting max_output_tokens mid-generation.
+    The function_call is intentionally present to prove the guard skips it.
+    """
+    return SimpleNamespace(
+        error=None,
+        status='incomplete',
+        model=model,
+        usage=SimpleNamespace(input_tokens=10, output_tokens=5),
+        output=[
+            SimpleNamespace(
+                type='function_call',
+                name=name,
+                arguments='',
+                call_id=call_id,
+            ),
+        ],
+    )

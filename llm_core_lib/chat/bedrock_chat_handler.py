@@ -14,6 +14,7 @@ from llm_core_lib.chat.chat_history_store import (
     SENDER_TOOL,
     SENDER_USER,
 )
+from llm_core_lib.tool_call import ToolCall
 
 
 KIND_BEDROCK = 'main_chat_bedrock'
@@ -52,9 +53,9 @@ class BedrockChatHandler(ChatHandler):
                 continue
             if 'text' in block:
                 text_parts.append(str(block.get('text') or ''))
-            tool_use = block.get('toolUse')
-            if isinstance(tool_use, dict):
-                tool_use_names.append(str(tool_use.get('name') or '?'))
+            tool_call = ToolCall.from_bedrock_block(block)
+            if tool_call is not None:
+                tool_use_names.append(tool_call.name or '?')
             tool_result = block.get('toolResult')
             if isinstance(tool_result, dict):
                 inner = tool_result.get('content') or []
@@ -75,7 +76,8 @@ class BedrockChatHandler(ChatHandler):
     def extract_response_text(self, response: Any) -> str:
         if not isinstance(response, dict):
             return ''
-        message = (response.get('output') or {}).get('message') or {}
+        output = response.get('output') or {}
+        message = output.get('message') or {}
         for block in message.get('content', []) or []:
             if isinstance(block, dict) and block.get('text'):
                 return block['text']
@@ -85,10 +87,7 @@ class BedrockChatHandler(ChatHandler):
         content = message.get('content') or []
         # Bedrock's "user"-role follow-up carrying toolResult is tool
         # plumbing, not user input — classify accordingly.
-        if isinstance(content, list) and any(
-            isinstance(b, dict) and ('toolResult' in b or 'toolUse' in b)
-            for b in content
-        ):
+        if isinstance(content, list) and any(ToolCall.is_tool_block(b) for b in content):
             return SENDER_TOOL
         if message.get('role') == 'assistant':
             return SENDER_ASSISTANT

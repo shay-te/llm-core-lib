@@ -245,5 +245,63 @@ class TestBedrockChatWithToolsLoop(unittest.TestCase):
         self.assertEqual(sent_messages[2]['content'], [{'text': 'the first'}])
 
 
+    def test_inference_config_max_tokens_passed_on_every_round(self):
+        # The connection's max_tokens (4096) must appear in inferenceConfig
+        # on every converse call so the reply-length cap is enforced inside
+        # multi-round tool loops.
+        client = MockBedrockClient(converse_script=[
+            make_bedrock_tool_use_response(name='a_tool', tool_input={}, tool_use_id='tu1'),
+            make_bedrock_end_turn_response('done'),
+        ])
+        connection = _real_connection(client)
+        invoke_tool = RecordingInvokeTool()
+
+        connection.chat_with_tools(
+            input_messages=[],
+            tools=sample_openai_tools(),
+            instructions='sys',
+            invoke_tool=invoke_tool,
+        )
+
+        self.assertEqual(len(client.converse_calls), 2)
+        for call in client.converse_calls:
+            self.assertEqual(call.get('inferenceConfig'), {'maxTokens': 4096})
+
+    def test_max_tokens_truncation_returns_without_calling_tool(self):
+        # When Bedrock cuts the reply at max_tokens, stopReason is 'max_tokens'
+        # (not 'tool_use'). The loop returns immediately — even when the output
+        # contains a half-written toolUse block, no tool is executed.
+        truncated_response = {
+            'output': {
+                'message': {
+                    'role': 'assistant',
+                    'content': [
+                        {
+                            'toolUse': {
+                                'toolUseId': 'tu_cut',
+                                'name': 'delete_user_comment',
+                                'input': {},
+                            },
+                        },
+                    ],
+                }
+            },
+            'stopReason': 'max_tokens',
+        }
+        client = MockBedrockClient(converse_script=[truncated_response])
+        connection = _real_connection(client)
+        invoke_tool = RecordingInvokeTool()
+
+        response, _ = connection.chat_with_tools(
+            input_messages=[],
+            tools=sample_openai_tools(),
+            instructions='sys',
+            invoke_tool=invoke_tool,
+        )
+
+        self.assertEqual(response['stopReason'], 'max_tokens')
+        self.assertEqual(invoke_tool.calls, [])
+
+
 if __name__ == '__main__':
     unittest.main()

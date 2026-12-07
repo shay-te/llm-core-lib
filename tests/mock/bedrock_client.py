@@ -101,12 +101,14 @@ class MockBedrockClient(object):
         messages: list,
         system: list,
         toolConfig: dict,
+        inferenceConfig: Optional[dict] = None,
     ):
         call = {
             'modelId': modelId,
             'messages': messages,
             'system': system,
             'toolConfig': toolConfig,
+            'inferenceConfig': inferenceConfig,
         }
         self.converse_calls.append(call)
         if self._raise is not None:
