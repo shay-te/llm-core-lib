@@ -170,14 +170,20 @@ class OpenAiConnection(Connection):
         effective_logger = logger or logging.getLogger(__name__)
         last_response: Any = None
         for _round in range(max_tool_call_rounds):
-            response = self._client.responses.create(
-                model=self._model_id,
-                input=input_messages,
-                tools=tools,
-                instructions=instructions,
-                tool_choice='auto',
-                max_output_tokens=self._max_tokens,
-            )
+            effective_model = (
+                get_model_override() if get_model_override is not None else None
+            ) or self._model_id
+            request = {
+                'model': effective_model,
+                'input': input_messages,
+                'tools': tools,
+                'instructions': instructions,
+                'tool_choice': 'auto',
+            }
+            # max_tokens=0 means "let the model decide": no cap is sent (as in _invoke_chat).
+            if self._max_tokens:
+                request['max_output_tokens'] = self._max_tokens
+            response = self._client.responses.create(**request)
             last_response = response
             error = getattr(response, 'error', None)
             if error:

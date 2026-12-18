@@ -183,13 +183,16 @@ class BedrockConnection(Connection):
             effective_model = (
                 get_model_override() if get_model_override is not None else None
             ) or self._model_id
-            response = self._client.converse(
-                modelId=effective_model,
-                messages=input_messages,
-                system=[{'text': instructions}],
-                toolConfig=tool_config,
-                inferenceConfig={'maxTokens': self._max_tokens},
-            )
+            request = {
+                'modelId': effective_model,
+                'messages': input_messages,
+                'system': [{'text': instructions}],
+                'toolConfig': tool_config,
+            }
+            # max_tokens=0 means "let the model decide": no cap is sent.
+            if self._max_tokens:
+                request['inferenceConfig'] = {'maxTokens': self._max_tokens}
+            response = self._client.converse(**request)
             last_response = response
             output_message = response['output']['message']
             input_messages.append(output_message)

@@ -31,14 +31,14 @@ from tests.mock.bedrock_client import (
 )
 
 
-def _real_connection(client: MockBedrockClient) -> BedrockConnection:
+def _real_connection(client: MockBedrockClient, max_tokens: int = 4096) -> BedrockConnection:
     """Build a real BedrockConnection wrapping the mock SDK client."""
     factory = BedrockConnectionFactory({
         'region': 'us-east-1',
         'model': 'anthropic.claude-3',
         'vision_model': 'anthropic.claude-3',
         'embedding_model': 'titan',
-        'max_tokens': 4096,
+        'max_tokens': max_tokens,
         'temperature': 0.0,
         'client': client,
     })
@@ -266,6 +266,25 @@ class TestBedrockChatWithToolsLoop(unittest.TestCase):
         self.assertEqual(len(client.converse_calls), 2)
         for call in client.converse_calls:
             self.assertEqual(call.get('inferenceConfig'), {'maxTokens': 4096})
+
+    def test_zero_max_tokens_sends_no_output_cap(self):
+        # max_tokens=0 means "let the model decide": converse gets no inferenceConfig on any round.
+        client = MockBedrockClient(converse_script=[
+            make_bedrock_tool_use_response(name='a_tool', tool_input={}, tool_use_id='tu1'),
+            make_bedrock_end_turn_response('done'),
+        ])
+        connection = _real_connection(client, max_tokens=0)
+
+        connection.chat_with_tools(
+            input_messages=[],
+            tools=sample_openai_tools(),
+            instructions='sys',
+            invoke_tool=RecordingInvokeTool(),
+        )
+
+        self.assertEqual(len(client.converse_calls), 2)
+        for call in client.converse_calls:
+            self.assertIsNone(call['inferenceConfig'])
 
     def test_max_tokens_truncation_returns_without_calling_tool(self):
         # When Bedrock cuts the reply at max_tokens, stopReason is 'max_tokens'
