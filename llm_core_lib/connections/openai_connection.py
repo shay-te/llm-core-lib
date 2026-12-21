@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core_lib.connection.connection import Connection
 
 from llm_core_lib.errors import LlmConfigError, LlmError, LlmProviderError
-from llm_core_lib.types import LlmCompletion
+from llm_core_lib.types import LlmCompletion, RoundUsage
 
 
 # Hard cap on tool-call rounds per ``chat_with_tools`` invocation, to
@@ -156,7 +156,7 @@ class OpenAiConnection(Connection):
         max_tool_call_rounds: int = DEFAULT_MAX_TOOL_CALL_ROUNDS,
         logger: Optional[logging.Logger] = None,
         get_model_override: Optional[Callable[[], Optional[str]]] = None,
-        on_round_usage: Optional[Callable[[dict], None]] = None,
+        on_round_usage: Optional[Callable[[RoundUsage], None]] = None,
     ) -> Tuple[Any, list]:
         """Multi-round OpenAI Responses tool-call loop. Iterative;
         capped at ``max_tool_call_rounds``.
@@ -194,11 +194,11 @@ class OpenAiConnection(Connection):
                 return response, input_messages
             if on_round_usage is not None:
                 usage = getattr(response, 'usage', None)
-                on_round_usage({
-                    'model': getattr(response, 'model', self._model_id),
-                    'input_tokens': getattr(usage, 'input_tokens', 0) if usage else 0,
-                    'output_tokens': getattr(usage, 'output_tokens', 0) if usage else 0,
-                })
+                on_round_usage(RoundUsage(
+                    model=getattr(response, 'model', self._model_id),
+                    input_tokens=getattr(usage, 'input_tokens', 0) if usage else 0,
+                    output_tokens=getattr(usage, 'output_tokens', 0) if usage else 0,
+                ))
             if getattr(response, 'status', None) == 'incomplete':
                 effective_logger.warning(
                     'OpenAI reply cut off (max_output_tokens); skipping tool calls',

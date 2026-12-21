@@ -41,6 +41,7 @@ from llm_core_lib.chat.chat_handler_registry import ChatHandlerRegistry
 from llm_core_lib.chat.chat_history_store import ChatHistoryStore, SENDER_USER
 from llm_core_lib.chat.history_budget import truncate_to_token_budget
 from llm_core_lib.safety.payload_gate import scrub_history_for_llm
+from llm_core_lib.types import RoundUsage
 
 
 # Defaults sized for 8k-context models (system prompt + tool schemas
@@ -96,7 +97,7 @@ class ChatSession(object):
         on_tool_result: Optional[Callable[[str, Any], Dict[str, Any]]] = None,
         history_replayer: Optional[Callable[[str, int], List[Dict[str, Any]]]] = None,
         get_model_override: Optional[Callable[[], Optional[str]]] = None,
-        on_round_usage: Optional[Callable[[dict], None]] = None,
+        on_round_usage: Optional[Callable[[RoundUsage], None]] = None,
     ):
         # ``invoke_tool`` is the host's choke point (auth + gate +
         # scrub). ``max_tool_call_rounds=None`` defers to the

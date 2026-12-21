@@ -14,7 +14,7 @@ from core_lib.connection.connection import Connection
 from llm_core_lib.connections.openai_connection import format_tool_result_for_llm
 from llm_core_lib.errors import LlmConfigError, LlmError, LlmProviderError
 from llm_core_lib.tool_call import ToolCall
-from llm_core_lib.types import LlmCompletion
+from llm_core_lib.types import LlmCompletion, RoundUsage
 
 
 _ANTHROPIC_VERSION = 'bedrock-2023-05-31'
@@ -134,7 +134,7 @@ class BedrockConnection(Connection):
         max_tool_call_rounds: int = DEFAULT_MAX_TOOL_CALL_ROUNDS,
         logger: Optional[logging.Logger] = None,
         get_model_override: Optional[Callable[[], Optional[str]]] = None,
-        on_round_usage: Optional[Callable[[dict], None]] = None,
+        on_round_usage: Optional[Callable[[RoundUsage], None]] = None,
     ) -> Tuple[Any, list]:
         """Multi-round Bedrock Converse tool-call loop.
 
@@ -198,11 +198,11 @@ class BedrockConnection(Connection):
             input_messages.append(output_message)
             if on_round_usage is not None:
                 usage = response.get('usage', {})
-                on_round_usage({
-                    'model': effective_model,
-                    'input_tokens': usage.get('inputTokens', 0),
-                    'output_tokens': usage.get('outputTokens', 0),
-                })
+                on_round_usage(RoundUsage(
+                    model=effective_model,
+                    input_tokens=usage.get('inputTokens', 0),
+                    output_tokens=usage.get('outputTokens', 0),
+                ))
             if response.get('stopReason') != 'tool_use':
                 return response, input_messages
             tool_results = []

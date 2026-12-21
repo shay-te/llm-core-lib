@@ -336,7 +336,7 @@ class TestOpenAiChatWithToolsLoop(unittest.TestCase):
 
         # Usage was collected even though the reply was cut off.
         self.assertEqual(len(recorded_usage), 1)
-        self.assertEqual(recorded_usage[0]['output_tokens'], 5)
+        self.assertEqual(recorded_usage[0].output_tokens, 5)
         # The tool was never called.
         self.assertEqual(invoke_tool.calls, [])
 
