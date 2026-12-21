@@ -27,10 +27,11 @@ from tests.mock.openai_client import (
     make_openai_function_call_response,
     make_openai_message_response,
     make_openai_error_response,
+    make_openai_incomplete_response,
 )
 
 
-def _real_connection(client: MockOpenAIClient) -> OpenAiConnection:
+def _real_connection(client: MockOpenAIClient, max_tokens: int = 4096) -> OpenAiConnection:
     """Build a real OpenAiConnection wrapping the mock SDK client.
 
     The factory does the config validation + builds the Connection —
@@ -40,7 +41,7 @@ def _real_connection(client: MockOpenAIClient) -> OpenAiConnection:
         'model': 'gpt-4o-mini',
         'vision_model': 'gpt-4o-mini',
         'embedding_model': 'emb',
-        'max_tokens': 4096,
+        'max_tokens': max_tokens,
         'temperature': 0.0,
         'api_key': 'sk-test',
         'client': client,
@@ -311,6 +312,92 @@ class TestOpenAiChatWithToolsLoop(unittest.TestCase):
         self.assertEqual(len(client.responses_calls), 3)
         self.assertEqual(len(invoke_tool.calls), 3)
         self.assertTrue(any('max_tool_call_rounds' in line for line in captured.output))
+
+
+    def test_incomplete_reply_reports_usage_and_skips_tool(self):
+        # When status='incomplete' the reply was cut off at max_output_tokens.
+        # Usage must be reported (tokens are charged), but the function_call
+        # in the output must never be executed.
+        recorded_usage = []
+        client = MockOpenAIClient(responses_script=[
+            make_openai_incomplete_response(name='delete_user_comment', call_id='c1'),
+        ])
+        connection = _real_connection(client)
+        invoke_tool = RecordingInvokeTool()
+
+        with self.assertLogs(level='WARNING'):
+            connection.chat_with_tools(
+                input_messages=[],
+                tools=sample_openai_tools(),
+                instructions='sys',
+                invoke_tool=invoke_tool,
+                on_round_usage=recorded_usage.append,
+            )
+
+        # Usage was collected even though the reply was cut off.
+        self.assertEqual(len(recorded_usage), 1)
+        self.assertEqual(recorded_usage[0].output_tokens, 5)
+        # The tool was never called.
+        self.assertEqual(invoke_tool.calls, [])
+
+    def test_max_output_tokens_passed_on_every_round(self):
+        # The connection's max_tokens (4096) must be sent as max_output_tokens
+        # in every responses.create call so the reply-length cap is enforced
+        # even inside multi-round tool loops.
+        client = MockOpenAIClient(responses_script=[
+            make_openai_function_call_response(name='a_tool', call_id='c1'),
+            make_openai_message_response('done'),
+        ])
+        connection = _real_connection(client)
+        invoke_tool = RecordingInvokeTool()
+
+        connection.chat_with_tools(
+            input_messages=[],
+            tools=sample_openai_tools(),
+            instructions='sys',
+            invoke_tool=invoke_tool,
+        )
+
+        self.assertEqual(len(client.responses_calls), 2)
+        for call in client.responses_calls:
+            self.assertEqual(call.get('max_output_tokens'), 4096)
+
+    def test_zero_max_tokens_sends_no_output_cap(self):
+        # max_tokens=0 means "let the model decide", as in complete_text: no cap on any round.
+        client = MockOpenAIClient(responses_script=[
+            make_openai_function_call_response(name='a_tool', call_id='c1'),
+            make_openai_message_response('done'),
+        ])
+        connection = _real_connection(client, max_tokens=0)
+
+        connection.chat_with_tools(
+            input_messages=[],
+            tools=sample_openai_tools(),
+            instructions='sys',
+            invoke_tool=RecordingInvokeTool(),
+        )
+
+        self.assertEqual(len(client.responses_calls), 2)
+        for call in client.responses_calls:
+            self.assertNotIn('max_output_tokens', call)
+
+    def test_model_override_is_sent_on_each_round(self):
+        # The caller's override (a tool's own model) replaces the connection model, as on Bedrock.
+        client = MockOpenAIClient(responses_script=[
+            make_openai_function_call_response(name='a_tool', call_id='c1'),
+            make_openai_message_response('done'),
+        ])
+        connection = _real_connection(client)
+
+        connection.chat_with_tools(
+            input_messages=[],
+            tools=sample_openai_tools(),
+            instructions='sys',
+            invoke_tool=RecordingInvokeTool(),
+            get_model_override=lambda: 'cheap-model',
+        )
+
+        self.assertEqual([call.get('model') for call in client.responses_calls], ['cheap-model', 'cheap-model'])
 
 
 if __name__ == '__main__':

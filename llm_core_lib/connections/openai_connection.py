@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core_lib.connection.connection import Connection
 
 from llm_core_lib.errors import LlmConfigError, LlmError, LlmProviderError
-from llm_core_lib.types import LlmCompletion
+from llm_core_lib.types import LlmCompletion, RoundUsage
 
 
 # Hard cap on tool-call rounds per ``chat_with_tools`` invocation, to
@@ -155,6 +155,8 @@ class OpenAiConnection(Connection):
         invoke_tool: Callable[[str, dict], Any],
         max_tool_call_rounds: int = DEFAULT_MAX_TOOL_CALL_ROUNDS,
         logger: Optional[logging.Logger] = None,
+        get_model_override: Optional[Callable[[], Optional[str]]] = None,
+        on_round_usage: Optional[Callable[[RoundUsage], None]] = None,
     ) -> Tuple[Any, list]:
         """Multi-round OpenAI Responses tool-call loop. Iterative;
         capped at ``max_tool_call_rounds``.
@@ -168,19 +170,38 @@ class OpenAiConnection(Connection):
         effective_logger = logger or logging.getLogger(__name__)
         last_response: Any = None
         for _round in range(max_tool_call_rounds):
-            response = self._client.responses.create(
-                model=self._model_id,
-                input=input_messages,
-                tools=tools,
-                instructions=instructions,
-                tool_choice='auto',
-            )
+            effective_model = (
+                get_model_override() if get_model_override is not None else None
+            ) or self._model_id
+            request = {
+                'model': effective_model,
+                'input': input_messages,
+                'tools': tools,
+                'instructions': instructions,
+                'tool_choice': 'auto',
+            }
+            # max_tokens=0 means "let the model decide": no cap is sent (as in _invoke_chat).
+            if self._max_tokens:
+                request['max_output_tokens'] = self._max_tokens
+            response = self._client.responses.create(**request)
             last_response = response
             error = getattr(response, 'error', None)
             if error:
                 effective_logger.error(
                     'OpenAI Responses error: %s',
                     getattr(error, 'message', error),
+                )
+                return response, input_messages
+            if on_round_usage is not None:
+                usage = getattr(response, 'usage', None)
+                on_round_usage(RoundUsage(
+                    model=getattr(response, 'model', self._model_id),
+                    input_tokens=getattr(usage, 'input_tokens', 0) if usage else 0,
+                    output_tokens=getattr(usage, 'output_tokens', 0) if usage else 0,
+                ))
+            if getattr(response, 'status', None) == 'incomplete':
+                effective_logger.warning(
+                    'OpenAI reply cut off (max_output_tokens); skipping tool calls',
                 )
                 return response, input_messages
             next_input_messages = None
