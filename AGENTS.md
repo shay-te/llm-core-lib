@@ -250,5 +250,6 @@ a line in the same change as the code.
 - `connections/openai_connection.py`: `format_tool_result_for_llm(result)`, JSON inside `<TOOL_DATA>` markers, for
   both the OpenAI and Bedrock tool loops.
 - `factory.py`: `create_connection_factory(config)`, the backend's factory for an `LlmConnectionConfig`.
-- `types.py`: `LLM_PROVIDER_IDS`, `LlmCompletion`, `LlmConnectionConfig`.
+- `types.py`: `LLM_PROVIDER_IDS`, `LlmCompletion`, `LlmConnectionConfig`, `RoundUsage` (what one round of a tool-call
+  loop used: `model`, `input_tokens`, `output_tokens`; the loops hand it to `on_round_usage`).
 - `errors.py`: the typed `Llm*Error` classes.

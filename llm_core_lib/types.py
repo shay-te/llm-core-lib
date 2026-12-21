@@ -38,6 +38,15 @@ class LlmCompletion:
 
 
 @dataclass(frozen=True)
+class RoundUsage:
+    """What one round of a tool-call loop used, handed to ``on_round_usage``."""
+
+    model: str
+    input_tokens: int
+    output_tokens: int
+
+
+@dataclass(frozen=True)
 class LlmConnectionConfig:
     """What :class:`LlmConnectionRegistry` stores.
 
