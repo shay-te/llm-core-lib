@@ -58,17 +58,16 @@ class _InMemoryStore(ChatHistoryStore):
         messages = self._messages.get(conversation_id, [])
         return messages[-limit:] if limit else list(messages)
 
-    def append_message(self, conversation_id, sender, content, meta_data):
+    def append_message(self, conversation_id, sender, meta_data):
         msg_id = self._next_msg_id
         self._next_msg_id += 1
         row = {
             'id': msg_id,
             'sender_user_id': 0 if sender != SENDER_USER else 1,
-            'content': content,
             'meta_data': meta_data,
         }
         self._messages.setdefault(conversation_id, []).append(row)
-        self.appended.append((sender, content, meta_data))
+        self.appended.append((sender, meta_data))
         return msg_id
 
     def list_conversations(self, owner_user_id, scope_meta_data=None):
@@ -133,7 +132,7 @@ class _ConnectionFactoryStub(object):
 
 class TestChatSessionReplay(unittest.TestCase):
 
-    def _make_session(self, replayer):
+    def _make_session(self, replayer, max_chat_tokens=4000):
         store = _InMemoryStore()
         connection = _RecordingConnection()
         registry = ChatHandlerRegistry()
@@ -147,9 +146,82 @@ class TestChatSessionReplay(unittest.TestCase):
             tools=[],
             invoke_tool=lambda name, kwargs: {'status': 'ok'},
             max_chat_history=10,
+            max_chat_tokens=max_chat_tokens,
             history_replayer=replayer,
         )
         return session, store, connection
+
+    def test_replayed_history_alternates_roles_after_a_bedrock_tool_turn(self):
+        # A Bedrock tool turn replays as: the prompt, the toolUse row (assistant, no text, the
+        # turn's llm_payload), the toolResult row (user, no text: dropped) and the reply.
+        # Bedrock refuses two assistant turns in a row, so the two assistant entries merge.
+        payload = {'found_user_ids': [42]}
+        canned = [
+            {'role': 'user', 'text': 'find jane', 'llm_payload': {}},
+            {'role': 'assistant', 'text': '', 'llm_payload': payload},
+            {'role': 'user', 'text': '', 'llm_payload': {}},
+            {'role': 'assistant', 'text': 'found her', 'llm_payload': payload},
+        ]
+
+        def replayer(hash_id, limit):
+            return canned
+
+        session, _, connection = self._make_session(replayer)
+        hash_id = session.create_conversation(owner_user_id=1, kind=KIND_OPENAI)
+        session.run_command(hash_id, 'next prompt')
+
+        received = connection.received_input_messages
+        self.assertEqual([msg['role'] for msg in received], ['user', 'assistant', 'user'])
+        self.assertEqual(received[0], {'role': 'user', 'content': 'find jane'})
+        self.assertIn('found her', received[1]['content'])
+        self.assertEqual(received[2], {'role': 'user', 'content': 'next prompt'})
+
+    def test_history_starts_with_a_user_message_when_the_token_budget_cuts_a_long_prompt(self):
+        # The trim stops at the first message that doesn't fit, a long prompt, so the kept
+        # history would start with its reply; Bedrock refuses that.
+        long_prompt = 'x' * 4000
+        canned = [
+            {'role': 'user', 'text': long_prompt, 'llm_payload': {}},
+            {'role': 'assistant', 'text': 'reply one', 'llm_payload': {}},
+            {'role': 'user', 'text': long_prompt, 'llm_payload': {}},
+            {'role': 'assistant', 'text': 'reply two', 'llm_payload': {}},
+        ]
+
+        def replayer(hash_id, limit):
+            return canned
+
+        session, _, connection = self._make_session(replayer, max_chat_tokens=1500)
+        hash_id = session.create_conversation(owner_user_id=1, kind=KIND_OPENAI)
+        session.run_command(hash_id, 'next prompt')
+
+        received = connection.received_input_messages
+        self.assertEqual([msg['role'] for msg in received], ['user', 'assistant', 'user'])
+        self.assertEqual(received[0], {'role': 'user', 'content': long_prompt})
+        self.assertEqual(received[-1], {'role': 'user', 'content': 'next prompt'})
+
+    def test_history_starts_with_a_user_message_when_the_window_opens_on_a_reply(self):
+        # The replay window can open on a Bedrock toolResult row (user, no text: dropped),
+        # leaving that turn's reply first.
+        canned = [
+            {'role': 'user', 'text': '', 'llm_payload': {}},
+            {'role': 'assistant', 'text': 'found her', 'llm_payload': {}},
+            {'role': 'user', 'text': 'second', 'llm_payload': {}},
+            {'role': 'assistant', 'text': 'ok', 'llm_payload': {}},
+        ]
+
+        def replayer(hash_id, limit):
+            return canned
+
+        session, _, connection = self._make_session(replayer)
+        hash_id = session.create_conversation(owner_user_id=1, kind=KIND_OPENAI)
+        session.run_command(hash_id, 'next prompt')
+
+        received = connection.received_input_messages
+        self.assertEqual(received, [
+            {'role': 'user', 'content': 'second'},
+            {'role': 'assistant', 'content': 'ok'},
+            {'role': 'user', 'content': 'next prompt'},
+        ])
 
     def test_replayer_drives_historical_context_shape(self):
         # Canned replay output: one prior user prompt + one prior
@@ -179,7 +251,6 @@ class TestChatSessionReplay(unittest.TestCase):
         store.append_message(
             conversation_id=store.conversation_by_hash(hash_id)['id'],
             sender=SENDER_USER,
-            content='SHOULD NOT APPEAR',
             meta_data={
                 'role': 'user', 'content': 'SHOULD NOT APPEAR',
                 'type': 'message',
@@ -240,7 +311,6 @@ class TestChatSessionReplay(unittest.TestCase):
         store.append_message(
             conversation_id=store.conversation_by_hash(hash_id)['id'],
             sender=SENDER_USER,
-            content='earlier',
             meta_data={'role': 'user', 'content': 'earlier', 'type': 'message'},
         )
 
@@ -266,7 +336,6 @@ class TestChatSessionReplay(unittest.TestCase):
         store.append_message(
             conversation_id=store.conversation_by_hash(hash_id)['id'],
             sender=SENDER_USER,
-            content='fallback-prompt',
             meta_data={
                 'role': 'user', 'content': 'fallback-prompt', 'type': 'message',
             },

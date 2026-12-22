@@ -65,17 +65,16 @@ class _InMemoryStore(ChatHistoryStore):
         messages = self._messages.get(conversation_id, [])
         return messages[-limit:] if limit else list(messages)
 
-    def append_message(self, conversation_id, sender, content, meta_data):
+    def append_message(self, conversation_id, sender, meta_data):
         msg_id = self._next_msg_id
         self._next_msg_id += 1
         row = {
             'id': msg_id,
             'sender_user_id': 0 if sender != SENDER_USER else 1,
-            'content': content,
             'meta_data': meta_data,
         }
         self._messages.setdefault(conversation_id, []).append(row)
-        self.appended.append((sender, content, meta_data))
+        self.appended.append((sender, meta_data))
         return msg_id
 
     def list_conversations(self, owner_user_id, scope_meta_data=None):
@@ -205,14 +204,22 @@ class TestChatSession(unittest.TestCase):
         # BEFORE the connection call so a crash mid-turn still
         # leaves the prompt recoverable.
         self.assertEqual(store.appended[0][0], SENDER_USER)
-        self.assertEqual(store.appended[0][1], 'first prompt')
+        self.assertEqual(store.appended[0][1], {'role': 'user', 'content': 'first prompt'})
+
+    def test_run_command_stores_a_long_prompt_whole_in_meta_data(self):
+        # ``meta_data`` is the message's only copy: nothing cuts it to fit a text column.
+        session, store, _, _ = _make_session()
+        hash_id = session.create_conversation(owner_user_id=1, kind=KIND_OPENAI)
+        long_prompt = 'x' * 4000
+        session.run_command(hash_id, long_prompt)
+        self.assertEqual(store.appended[0][1], {'role': 'user', 'content': long_prompt})
 
     def test_run_command_persists_every_new_message_from_loop(self):
         session, store, _, _ = _make_session()
         hash_id = session.create_conversation(owner_user_id=1, kind=KIND_OPENAI)
         session.run_command(hash_id, 'hi')
         # Expect: user, function_call, function_call_output, assistant.
-        senders = [s for s, _, _ in store.appended]
+        senders = [sender for sender, _ in store.appended]
         self.assertEqual(senders[0], SENDER_USER)
         self.assertEqual(senders[-1], SENDER_ASSISTANT)
         # Tool plumbing in between (two tool rows).
@@ -247,7 +254,7 @@ class TestChatSession(unittest.TestCase):
     def test_run_command_bounds_history_to_max_chat_history(self):
         # Populate more history than max_chat_history; only the most
         # recent N + the new user prompt reach the connection.
-        session, store, connection, _ = _make_session(max_chat_history=2)
+        session, store, connection, _ = _make_session(max_chat_history=4)
         hash_id = session.create_conversation(owner_user_id=1, kind=KIND_OPENAI)
         # Three back-to-back turns to grow history beyond the cap.
         for n in range(3):
@@ -257,8 +264,18 @@ class TestChatSession(unittest.TestCase):
         # new user prompt + whatever the loop appends. We only
         # control the inbound count.
         # The store had 4 messages per turn × 3 turns = 12 before
-        # the last; capped at 2 + 1 new prompt = 3 sent in.
-        self.assertEqual(len(received), 3)
+        # the last; capped at the previous turn's 4 + 1 new prompt = 5 sent in.
+        self.assertEqual(len(received), 5)
+        self.assertEqual(received[0], {'role': 'user', 'content': 'p1'})
+
+    def test_run_command_history_starts_with_a_user_message_when_the_cap_cuts_a_turn(self):
+        # A cap of 2 keeps only the last turn's tool output and reply: neither may lead.
+        session, store, connection, _ = _make_session(max_chat_history=2)
+        hash_id = session.create_conversation(owner_user_id=1, kind=KIND_OPENAI)
+        for n in range(3):
+            session.run_command(hash_id, f'p{n}')
+        received = connection.received_input_messages
+        self.assertEqual(received, [{'role': 'user', 'content': 'p2'}])
 
     def test_run_command_unknown_hash_raises_not_found(self):
         session, _, _, _ = _make_session()

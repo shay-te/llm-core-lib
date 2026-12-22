@@ -12,7 +12,6 @@ from llm_core_lib.chat.chat_history_store import (
     SENDER_TOOL,
     SENDER_USER,
 )
-from llm_core_lib.chat.chat_handler import MAX_CONTENT_SUMMARY_LEN
 from llm_core_lib.chat.openai_chat_handler import KIND_OPENAI, OpenAiChatHandler
 
 
@@ -61,44 +60,6 @@ class TestOpenAiChatHandler(unittest.TestCase):
         diff = self.handler.diff_new_messages(before, final)
         self.assertEqual(len(diff), 3)
         self.assertEqual(diff[-1]['content'], 'done')
-
-    def test_summarize_user_string_content(self):
-        summary = self.handler.summarize_for_storage(
-            {'role': 'user', 'content': 'find jane'},
-        )
-        self.assertEqual(summary, 'find jane')
-
-    def test_summarize_function_call_includes_name_and_args(self):
-        summary = self.handler.summarize_for_storage({
-            'type': 'function_call',
-            'name': 'list_users',
-            'arguments': '{"q":"jane"}',
-            'call_id': 'c1',
-        })
-        self.assertIn('tool: list_users', summary)
-        self.assertIn('jane', summary)
-
-    def test_summarize_function_call_output_includes_output(self):
-        summary = self.handler.summarize_for_storage({
-            'type': 'function_call_output',
-            'call_id': 'c1',
-            'output': '<TOOL_DATA>{"users": []}</TOOL_DATA>',
-        })
-        self.assertTrue(summary.startswith('tool_result:'))
-        self.assertIn('TOOL_DATA', summary)
-
-    def test_summarize_truncates_to_content_column_limit(self):
-        long_text = 'x' * (MAX_CONTENT_SUMMARY_LEN + 200)
-        summary = self.handler.summarize_for_storage(
-            {'role': 'user', 'content': long_text},
-        )
-        self.assertLessEqual(len(summary), MAX_CONTENT_SUMMARY_LEN)
-
-    def test_summarize_unknown_shape_falls_back_to_json(self):
-        # Defensive — never drops a message because we don't know
-        # the shape; the full original is in meta_data anyway.
-        summary = self.handler.summarize_for_storage({'unknown': 1})
-        self.assertIn('unknown', summary)
 
     def test_extract_response_text_walks_responses_output(self):
         response = _ResponseStub(output=[

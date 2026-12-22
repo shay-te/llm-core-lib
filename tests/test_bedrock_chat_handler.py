@@ -34,37 +34,6 @@ class TestBedrockChatHandler(unittest.TestCase):
         stored = {'role': 'assistant', 'content': [{'text': 'echo'}]}
         self.assertIs(self.handler.stored_to_input_message(stored), stored)
 
-    def test_summarize_assistant_text_block(self):
-        message = {'role': 'assistant', 'content': [{'text': 'hello'}]}
-        self.assertEqual(self.handler.summarize_for_storage(message), 'hello')
-
-    def test_summarize_tool_use_block_names_the_tool(self):
-        message = {
-            'role': 'assistant',
-            'content': [{'toolUse': {'name': 'list_users', 'toolUseId': 'tu1'}}],
-        }
-        summary = self.handler.summarize_for_storage(message)
-        self.assertIn('tool: list_users', summary)
-
-    def test_summarize_tool_result_block(self):
-        message = {
-            'role': 'user',
-            'content': [{
-                'toolResult': {
-                    'toolUseId': 'tu1',
-                    'content': [{'text': 'rows: 2'}],
-                },
-            }],
-        }
-        summary = self.handler.summarize_for_storage(message)
-        self.assertTrue(summary.startswith('tool_result:'))
-        self.assertIn('rows: 2', summary)
-
-    def test_summarize_falls_back_for_unknown_shape(self):
-        # No 'content' list at all → json fallback. Doesn't drop.
-        summary = self.handler.summarize_for_storage({'role': 'tool'})
-        self.assertIn('role', summary)
-
     def test_extract_response_text_walks_converse_message(self):
         response = {
             'output': {

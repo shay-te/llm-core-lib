@@ -5,7 +5,7 @@ from llm_core_lib.connections.anthropic_connection_factory import AnthropicConne
 from llm_core_lib.connections.bedrock_connection_factory import BedrockConnectionFactory
 from llm_core_lib.connections.openai_connection_factory import OpenAiConnectionFactory
 
-__version__ = '0.2.0'
+__version__ = '0.3.0'
 
 __all__ = [
     '__version__',

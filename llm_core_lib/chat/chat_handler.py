@@ -11,11 +11,6 @@ from abc import ABC, abstractmethod
 from typing import Any, Dict, List
 
 
-# ``conversation_message.content`` is VARCHAR(500). Handlers must
-# clip their summary to this.
-MAX_CONTENT_SUMMARY_LEN = 500
-
-
 class ChatHandler(ABC):
 
     # Dispatch key — host registers against this in ``ChatHandlerRegistry``
@@ -46,11 +41,6 @@ class ChatHandler(ABC):
         ...
 
     @abstractmethod
-    def summarize_for_storage(self, message: Dict[str, Any]) -> str:
-        # MUST clip to MAX_CONTENT_SUMMARY_LEN.
-        ...
-
-    @abstractmethod
     def extract_response_text(self, response: Any) -> str:
         # ``''`` when the response has no text (e.g. it stopped on a
         # function_call without a closing message).
@@ -60,11 +50,3 @@ class ChatHandler(ABC):
     def sender_for(self, message: Dict[str, Any]) -> str:
         # SENDER_USER / SENDER_ASSISTANT / SENDER_TOOL.
         ...
-
-    @staticmethod
-    def truncate_summary(text: str) -> str:
-        if text is None:
-            return ''
-        if len(text) <= MAX_CONTENT_SUMMARY_LEN:
-            return text
-        return text[: MAX_CONTENT_SUMMARY_LEN - 1] + '…'
