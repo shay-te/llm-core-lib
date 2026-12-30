@@ -84,8 +84,6 @@ class BedrockConnectionFactory(ConnectionFactory):
 
         if region is None:  # pragma: no cover
             raise LlmConfigError('bedrock connection requires region')
-        if endpoint_url is None:  # pragma: no cover
-            raise LlmConfigError('bedrock connection requires endpoint_url')
         if access_key is None:  # pragma: no cover
             raise LlmConfigError('bedrock connection requires access_key')
         if secret_key is None:  # pragma: no cover
