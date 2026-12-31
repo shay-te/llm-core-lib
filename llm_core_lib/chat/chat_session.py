@@ -100,6 +100,7 @@ class ChatSession(object):
         history_replayer: Optional[Callable[[str, int], List[Dict[str, Any]]]] = None,
         get_model_override: Optional[Callable[[], Optional[str]]] = None,
         on_round_usage: Optional[Callable[[RoundUsage], None]] = None,
+        get_effort_override: Optional[Callable[[], Optional[str]]] = None,
     ):
         # ``invoke_tool`` is the host's choke point (auth + gate +
         # scrub). ``max_tool_call_rounds=None`` defers to the
@@ -126,6 +127,7 @@ class ChatSession(object):
         self._on_tool_result = on_tool_result
         self._get_model_override = get_model_override
         self._on_round_usage = on_round_usage
+        self._get_effort_override = get_effort_override
         # ``history_replayer(hash_id, limit) -> [{role, text, llm_payload}, ...]``
         # When set, drives the historical-context portion of run_command;
         # see module docstring for the compact replay rationale. When
@@ -222,6 +224,8 @@ class ChatSession(object):
                 chat_kwargs['get_model_override'] = self._get_model_override
             if self._on_round_usage is not None:
                 chat_kwargs['on_round_usage'] = self._on_round_usage
+            if self._get_effort_override is not None:
+                chat_kwargs['get_effort_override'] = self._get_effort_override
             response, final_messages = connection.chat_with_tools(**chat_kwargs)
 
         new_messages = handler.diff_new_messages(

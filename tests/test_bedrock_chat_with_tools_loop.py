@@ -17,8 +17,9 @@ from __future__ import annotations
 import logging
 import unittest
 
-from llm_core_lib.connections.bedrock_connection import BedrockConnection
+from llm_core_lib.connections.bedrock_connection import CACHE_POINT, BedrockConnection
 from llm_core_lib.connections.bedrock_connection_factory import BedrockConnectionFactory
+from llm_core_lib.types import RoundUsage
 
 from tests.helpers.chat_with_tools_helpers import (
     RecordingInvokeTool,
@@ -145,8 +146,69 @@ class TestBedrockChatWithToolsLoop(unittest.TestCase):
 
         self.assertEqual(
             client.converse_calls[0]['system'],
-            [{'text': 'you are helpful'}],
+            [{'text': 'you are helpful'}, CACHE_POINT],
         )
+
+    def test_effort_is_sent_on_every_round_only_when_set(self):
+        for effort, expected in (('medium', {'output_config': {'effort': 'medium'}}), (None, None)):
+            client = MockBedrockClient(converse_script=[
+                make_bedrock_tool_use_response(name='list_packages', tool_input={}),
+                make_bedrock_end_turn_response('done'),
+            ])
+
+            _real_connection(client).chat_with_tools(
+                input_messages=[{'role': 'user', 'content': [{'text': 'hi'}]}],
+                tools=sample_openai_tools(),
+                instructions='sys',
+                invoke_tool=RecordingInvokeTool(),
+                get_effort_override=lambda: effort,
+            )
+
+            self.assertEqual(
+                [expected, expected],
+                [call.get('additionalModelRequestFields') for call in client.converse_calls],
+            )
+
+    def test_round_usage_reports_the_cache_tokens(self):
+        response = make_bedrock_end_turn_response('done')
+        response['usage'] = {
+            'inputTokens': 12, 'outputTokens': 5,
+            'cacheReadInputTokens': 900, 'cacheWriteInputTokens': 0,
+        }
+        client = MockBedrockClient(converse_script=[response])
+        connection = _real_connection(client)
+        rounds = []
+
+        connection.chat_with_tools(
+            input_messages=[{'role': 'user', 'content': [{'text': 'hi'}]}],
+            tools=sample_openai_tools(),
+            instructions='sys',
+            invoke_tool=RecordingInvokeTool(),
+            on_round_usage=rounds.append,
+        )
+
+        self.assertEqual(
+            [RoundUsage(model='anthropic.claude-3', input_tokens=12, output_tokens=5,
+                        cache_read_tokens=900, cache_write_tokens=0)],
+            rounds,
+        )
+
+    def test_round_usage_without_cache_keys_reports_zero(self):
+        response = make_bedrock_end_turn_response('done')
+        response['usage'] = {'inputTokens': 12, 'outputTokens': 5}
+        client = MockBedrockClient(converse_script=[response])
+        connection = _real_connection(client)
+        rounds = []
+
+        connection.chat_with_tools(
+            input_messages=[{'role': 'user', 'content': [{'text': 'hi'}]}],
+            tools=sample_openai_tools(),
+            instructions='sys',
+            invoke_tool=RecordingInvokeTool(),
+            on_round_usage=rounds.append,
+        )
+
+        self.assertEqual((0, 0), (rounds[0].cache_read_tokens, rounds[0].cache_write_tokens))
 
     def test_non_tool_use_content_block_is_skipped(self):
         # Bedrock content blocks can mix text + toolUse in the same

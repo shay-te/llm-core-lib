@@ -44,6 +44,9 @@ class RoundUsage:
     model: str
     input_tokens: int
     output_tokens: int
+    # Bedrock's prompt cache; providers that report none leave them 0.
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
 
 
 @dataclass(frozen=True)

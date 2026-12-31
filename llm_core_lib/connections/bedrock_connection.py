@@ -23,6 +23,9 @@ _ANTHROPIC_VERSION = 'bedrock-2023-05-31'
 # uniform from the caller's perspective. See that constant's docstring.
 DEFAULT_MAX_TOOL_CALL_ROUNDS = 100
 
+# Put after the system prompt: Bedrock caches the tools and the system up to here, so both stay identical.
+CACHE_POINT = {'cachePoint': {'type': 'default'}}
+
 
 class BedrockConnection(Connection):
     """
@@ -135,6 +138,7 @@ class BedrockConnection(Connection):
         logger: Optional[logging.Logger] = None,
         get_model_override: Optional[Callable[[], Optional[str]]] = None,
         on_round_usage: Optional[Callable[[RoundUsage], None]] = None,
+        get_effort_override: Optional[Callable[[], Optional[str]]] = None,
     ) -> Tuple[Any, list]:
         """Multi-round Bedrock Converse tool-call loop.
 
@@ -186,9 +190,12 @@ class BedrockConnection(Connection):
             request = {
                 'modelId': effective_model,
                 'messages': input_messages,
-                'system': [{'text': instructions}],
+                'system': [{'text': instructions}, CACHE_POINT],
                 'toolConfig': tool_config,
             }
+            effort = get_effort_override() if get_effort_override is not None else None
+            if effort:
+                request['additionalModelRequestFields'] = {'output_config': {'effort': effort}}
             # max_tokens=0 means "let the model decide": no cap is sent.
             if self._max_tokens:
                 request['inferenceConfig'] = {'maxTokens': self._max_tokens}
@@ -202,6 +209,8 @@ class BedrockConnection(Connection):
                     model=effective_model,
                     input_tokens=usage.get('inputTokens', 0),
                     output_tokens=usage.get('outputTokens', 0),
+                    cache_read_tokens=usage.get('cacheReadInputTokens', 0),
+                    cache_write_tokens=usage.get('cacheWriteInputTokens', 0),
                 ))
             if response.get('stopReason') != 'tool_use':
                 return response, input_messages

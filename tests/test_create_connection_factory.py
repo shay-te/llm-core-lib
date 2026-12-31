@@ -1,5 +1,6 @@
 """Tests for :func:`llm_core_lib.create_connection_factory`."""
 import unittest
+from unittest.mock import patch
 
 from llm_core_lib.connections.anthropic_connection_factory import AnthropicConnectionFactory
 from llm_core_lib.connections.bedrock_connection_factory import BedrockConnectionFactory
@@ -58,6 +59,14 @@ class TestCreateConnectionFactoryHappyPath(unittest.TestCase):
             extra={'client': MockBedrockClient()},
         ))
         self.assertIsInstance(factory, BedrockConnectionFactory)
+
+    def test_bedrock_without_endpoint_url_uses_the_aws_default(self):
+        # Real AWS has no endpoint URL: boto3 picks it from the region.
+        with patch('boto3.client') as boto3_client:
+            create_connection_factory(_full(
+                'bedrock', region='us-east-1', access_key='k', secret_key='s',
+            ))
+        self.assertIsNone(boto3_client.call_args.kwargs['endpoint_url'])
 
     def test_provider_name_is_case_insensitive(self):
         factory = create_connection_factory(_full(
