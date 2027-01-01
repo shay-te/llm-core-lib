@@ -154,7 +154,7 @@ class _ConnectionFactoryStub(object):
         return None
 
 
-def _make_session(store=None, connection=None, max_chat_history=5):
+def _make_session(store=None, connection=None, max_chat_history=5, annotate_message=None):
     store = store or _InMemoryStore()
     connection = connection or _FakeConnection()
     registry = ChatHandlerRegistry()
@@ -173,6 +173,7 @@ def _make_session(store=None, connection=None, max_chat_history=5):
         tools=[],
         invoke_tool=invoke_tool,
         max_chat_history=max_chat_history,
+        annotate_message=annotate_message,
     )
     return session, store, connection, invoked_tools
 
@@ -327,6 +328,21 @@ class TestChatSession(unittest.TestCase):
         session, _, _, _ = _make_session()
         with self.assertRaises(ChatSessionNotFound):
             session.delete_conversation('h-nope')
+
+    def test_annotate_message_marks_each_message_of_the_turn_before_it_is_saved(self):
+        def annotate_message(meta_data):
+            return dict(meta_data, annotated=True)
+
+        session, store, _, _ = _make_session(annotate_message=annotate_message)
+        hash_id = session.create_conversation(owner_user_id=1, kind=KIND_OPENAI)
+
+        session.run_command(hash_id, 'list my packages')
+
+        prompt, *turn_messages = [meta_data for _, meta_data in store.appended]
+        self.assertNotIn('annotated', prompt)
+        self.assertEqual(len(turn_messages), 3)
+        for meta_data in turn_messages:
+            self.assertTrue(meta_data['annotated'])
 
 
 if __name__ == '__main__':
