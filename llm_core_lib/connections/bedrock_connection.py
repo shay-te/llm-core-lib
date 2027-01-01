@@ -139,6 +139,7 @@ class BedrockConnection(Connection):
         get_model_override: Optional[Callable[[], Optional[str]]] = None,
         on_round_usage: Optional[Callable[[RoundUsage], None]] = None,
         get_effort_override: Optional[Callable[[], Optional[str]]] = None,
+        uncached_instructions: Optional[str] = None,
     ) -> Tuple[Any, list]:
         """Multi-round Bedrock Converse tool-call loop.
 
@@ -162,6 +163,8 @@ class BedrockConnection(Connection):
                 ``toolConfig`` format internally so the caller stays
                 provider-agnostic.
             instructions: passed as the Converse ``system`` text.
+            uncached_instructions: a second ``system`` text after the cache
+                point, for what differs between callers; the cached part stays shared.
             invoke_tool: callback ``(name, kwargs) -> result``. The
                 caller's choke point — authorization, gate, scrub,
                 sanitized errors all live there. ``result`` is
@@ -182,6 +185,9 @@ class BedrockConnection(Connection):
         # the current prompt + tool-result messages are already blocks.
         input_messages = [_ensure_bedrock_content_blocks(m) for m in input_messages]
         tool_config = {'tools': _openai_tools_to_bedrock_tool_config(tools)}
+        system = [{'text': instructions}, CACHE_POINT]
+        if uncached_instructions:
+            system.append({'text': uncached_instructions})
         last_response: Any = None
         for _round in range(max_tool_call_rounds):
             effective_model = (
@@ -190,7 +196,7 @@ class BedrockConnection(Connection):
             request = {
                 'modelId': effective_model,
                 'messages': input_messages,
-                'system': [{'text': instructions}, CACHE_POINT],
+                'system': system,
                 'toolConfig': tool_config,
             }
             effort = get_effort_override() if get_effort_override is not None else None

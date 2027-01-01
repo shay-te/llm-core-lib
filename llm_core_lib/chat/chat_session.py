@@ -101,6 +101,7 @@ class ChatSession(object):
         get_model_override: Optional[Callable[[], Optional[str]]] = None,
         on_round_usage: Optional[Callable[[RoundUsage], None]] = None,
         get_effort_override: Optional[Callable[[], Optional[str]]] = None,
+        annotate_message: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
     ):
         # ``invoke_tool`` is the host's choke point (auth + gate +
         # scrub). ``max_tool_call_rounds=None`` defers to the
@@ -128,6 +129,9 @@ class ChatSession(object):
         self._get_model_override = get_model_override
         self._on_round_usage = on_round_usage
         self._get_effort_override = get_effort_override
+        # ``annotate_message(meta_data) -> meta_data``: the host's last word on each message of the turn
+        # before it is saved (a key of its own in the stored meta_data).
+        self._annotate_message = annotate_message
         # ``history_replayer(hash_id, limit) -> [{role, text, llm_payload}, ...]``
         # When set, drives the historical-context portion of run_command;
         # see module docstring for the compact replay rationale. When
@@ -158,13 +162,15 @@ class ChatSession(object):
         hash_id: str,
         command: str,
         tools: Optional[list] = None,
+        uncached_instructions: Optional[str] = None,
     ) -> str:
         """Drive one turn; persist user prompt + every loop message;
         return assistant text.
 
         ``tools`` overrides the constructor list for this turn (host
         passes per-user filtered subset). ``None`` uses the full list
-        registered at construction.
+        registered at construction. ``uncached_instructions`` is this
+        turn's text after the fixed instructions (Bedrock: after the cache point).
         """
         conversation = self._history_store.conversation_by_hash(hash_id)
         if conversation is None:
@@ -226,6 +232,8 @@ class ChatSession(object):
                 chat_kwargs['on_round_usage'] = self._on_round_usage
             if self._get_effort_override is not None:
                 chat_kwargs['get_effort_override'] = self._get_effort_override
+            if uncached_instructions:
+                chat_kwargs['uncached_instructions'] = uncached_instructions
             response, final_messages = connection.chat_with_tools(**chat_kwargs)
 
         new_messages = handler.diff_new_messages(
@@ -239,6 +247,8 @@ class ChatSession(object):
                 turn_refs=turn_refs,
                 turn_llm_payload=turn_llm_payload,
             )
+            if self._annotate_message is not None:
+                meta_data = self._annotate_message(meta_data)
             self._history_store.append_message(
                 conversation_id,
                 sender=handler.sender_for(message),
