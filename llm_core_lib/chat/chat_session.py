@@ -41,6 +41,7 @@ from llm_core_lib.chat.chat_handler_registry import ChatHandlerRegistry
 from llm_core_lib.chat.chat_history_store import ChatHistoryStore, SENDER_USER
 from llm_core_lib.chat.history_budget import truncate_to_token_budget
 from llm_core_lib.safety.payload_gate import scrub_history_for_llm
+from llm_core_lib.tool_call import ToolCall
 from llm_core_lib.types import RoundUsage
 
 
@@ -101,7 +102,7 @@ class ChatSession(object):
         get_model_override: Optional[Callable[[], Optional[str]]] = None,
         on_round_usage: Optional[Callable[[RoundUsage], None]] = None,
         get_effort_override: Optional[Callable[[], Optional[str]]] = None,
-        annotate_message: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+        split_message: Optional[Callable[[Dict[str, Any]], List[Dict[str, Any]]]] = None,
     ):
         # ``invoke_tool`` is the host's choke point (auth + gate +
         # scrub). ``max_tool_call_rounds=None`` defers to the
@@ -129,9 +130,9 @@ class ChatSession(object):
         self._get_model_override = get_model_override
         self._on_round_usage = on_round_usage
         self._get_effort_override = get_effort_override
-        # ``annotate_message(meta_data) -> meta_data``: the host's last word on each message of the turn
-        # before it is saved (a key of its own in the stored meta_data).
-        self._annotate_message = annotate_message
+        # ``split_message(meta_data) -> [part, ...]``: one message is saved per part, the keys that differ
+        # (``content`` as a list of blocks among them); no parts saves the message as it is.
+        self._split_message = split_message
         # ``history_replayer(hash_id, limit) -> [{role, text, llm_payload}, ...]``
         # When set, drives the historical-context portion of run_command;
         # see module docstring for the compact replay rationale. When
@@ -241,23 +242,34 @@ class ChatSession(object):
             final_messages=final_messages,
         )
         for message in new_messages:
+            sender = handler.sender_for(message)
             meta_data = self._meta_data_with_tool_metadata(
                 message=message,
-                sender=handler.sender_for(message),
+                sender=sender,
                 turn_refs=turn_refs,
                 turn_llm_payload=turn_llm_payload,
             )
-            if self._annotate_message is not None:
-                meta_data = self._annotate_message(meta_data)
-            self._history_store.append_message(
-                conversation_id,
-                sender=handler.sender_for(message),
-                meta_data=meta_data,
-            )
+            for saved_meta_data in self._split_meta_data(meta_data):
+                self._history_store.append_message(
+                    conversation_id,
+                    sender=sender,
+                    meta_data=saved_meta_data,
+                )
 
         return handler.extract_response_text(response)
 
     # ---- internal helpers ----------------------------------------
+
+    def _split_meta_data(self, meta_data: Dict[str, Any]) -> List[Dict[str, Any]]:
+        parts = [] if self._split_message is None else self._split_message(meta_data)
+        if not parts:
+            return [meta_data]
+        # A tool call and the turn's results happened once: they stay on the last message.
+        bare = {key: value for key, value in meta_data.items() if key not in (META_KEY_REFS, META_KEY_LLM_PAYLOAD)}
+        messages = [{**bare, **part} for part in parts]
+        tool_blocks = [block for block in meta_data.get('content') or [] if ToolCall.is_tool_block(block)]
+        messages[-1] = {**meta_data, **parts[-1], 'content': parts[-1]['content'] + tool_blocks}
+        return messages
 
     def _build_capturing_invoke_tool(
         self,

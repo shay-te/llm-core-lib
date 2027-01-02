@@ -119,8 +119,9 @@ class _FakeConnection(object):
     the test can assert the history came from the store + the new
     user prompt."""
 
-    def __init__(self):
+    def __init__(self, final_content='done'):
         self.received_input_messages = None
+        self._final_content = final_content
 
     def chat_with_tools(self, *, input_messages, tools, instructions,
                         invoke_tool, logger, max_tool_call_rounds=None):
@@ -136,7 +137,7 @@ class _FakeConnection(object):
                                'name': 'list_packages', 'arguments': '{}'})
         input_messages.append({'type': 'function_call_output',
                                'call_id': 'c1', 'output': '[]'})
-        input_messages.append({'role': 'assistant', 'content': 'done'})
+        input_messages.append({'role': 'assistant', 'content': self._final_content})
         return _ResponseStub(output=[_MessageStub('done')]), input_messages
 
 
@@ -154,7 +155,7 @@ class _ConnectionFactoryStub(object):
         return None
 
 
-def _make_session(store=None, connection=None, max_chat_history=5, annotate_message=None):
+def _make_session(store=None, connection=None, max_chat_history=5, split_message=None, on_tool_result=None):
     store = store or _InMemoryStore()
     connection = connection or _FakeConnection()
     registry = ChatHandlerRegistry()
@@ -173,7 +174,8 @@ def _make_session(store=None, connection=None, max_chat_history=5, annotate_mess
         tools=[],
         invoke_tool=invoke_tool,
         max_chat_history=max_chat_history,
-        annotate_message=annotate_message,
+        split_message=split_message,
+        on_tool_result=on_tool_result,
     )
     return session, store, connection, invoked_tools
 
@@ -329,20 +331,31 @@ class TestChatSession(unittest.TestCase):
         with self.assertRaises(ChatSessionNotFound):
             session.delete_conversation('h-nope')
 
-    def test_annotate_message_marks_each_message_of_the_turn_before_it_is_saved(self):
-        def annotate_message(meta_data):
-            return dict(meta_data, annotated=True)
+    def test_a_split_message_keeps_the_tool_call_and_results_on_its_last_part(self):
+        tool_use = {'toolUse': {'name': 'list_packages'}}
+        refs = [{'type': 1, 'id': 5}]
 
-        session, store, _, _ = _make_session(annotate_message=annotate_message)
+        def split_message(meta_data):
+            if meta_data.get('role') != 'assistant':
+                return []
+            return [{'content': [{'text': 'one'}]}, {'content': [{'text': 'two'}]}]
+
+        def on_tool_result(name, result):
+            return {'refs': refs, 'llm_payload_fragment': {'found_ids': [5]}}
+
+        connection = _FakeConnection(final_content=[{'text': 'done'}, tool_use])
+        session, store, _, _ = _make_session(
+            connection=connection, split_message=split_message, on_tool_result=on_tool_result,
+        )
         hash_id = session.create_conversation(owner_user_id=1, kind=KIND_OPENAI)
 
         session.run_command(hash_id, 'list my packages')
 
-        prompt, *turn_messages = [meta_data for _, meta_data in store.appended]
-        self.assertNotIn('annotated', prompt)
-        self.assertEqual(len(turn_messages), 3)
-        for meta_data in turn_messages:
-            self.assertTrue(meta_data['annotated'])
+        _, call, call_output, first, last = [meta_data for _, meta_data in store.appended]
+        self.assertEqual((call['type'], call_output['type']), ('function_call', 'function_call_output'))
+        self.assertEqual(first, {'role': 'assistant', 'content': [{'text': 'one'}]})
+        self.assertEqual(last, {'role': 'assistant', 'content': [{'text': 'two'}, tool_use],
+                                'refs': refs, 'llm_payload': {'found_ids': [5]}})
 
 
 if __name__ == '__main__':
